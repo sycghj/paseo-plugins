@@ -7,7 +7,7 @@ export const childSummaryRowSchema = z.object({
   i: z.string().max(40),
   t: z.string().max(36),
   x: z.string().max(72).optional(),
-  c: z.enum(["shell", "file", "search", "agent", "plan", "communication", "unknown", "reasoning", "failed"]),
+  c: z.enum(["shell", "file", "search", "agent", "plan", "communication", "mcp", "unknown", "reasoning", "failed"]),
   s: z.string().max(20).optional(),
 });
 export type ChildSummaryRow = z.output<typeof childSummaryRowSchema>;

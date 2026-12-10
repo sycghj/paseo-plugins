@@ -40,7 +40,7 @@ describe("which built-in provider an Agent's provider is built on (0.8.0)", () =
     try {
       writeFileSync(join(dir, "config.json"), JSON.stringify(config));
       expect(daemonHome({ PASEO_HOME: dir }, "/home/user")).toBe(dir);
-      expect(daemonHome({}, "/home/user")).toBe("/home/user/.paseo");
+      expect(daemonHome({}, "/home/user")).toBe(join("/home/user", ".paseo"));
       expect(JSON.parse((await readDaemonConfig({ PASEO_HOME: dir }))!)).toEqual(config);
       expect(await readDaemonConfig({ PASEO_HOME: join(dir, "missing") })).toBeNull();
       writeFileSync(join(dir, "config.json"), " ".repeat(4 * 1024 * 1024 + 1));

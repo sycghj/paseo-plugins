@@ -19,6 +19,16 @@ import {
   githubToolLabel,
   githubToolSummary,
 } from "./github";
+import {
+  agyFirstLine,
+  agyMcpCall,
+  agyMcpSummary,
+  agyManageTaskSummary,
+  agyScheduleSummary,
+  agySendMessageSummary,
+  agySubagentSummary,
+  agyToolKind,
+} from "./agy";
 
 export const TOOL_CATEGORIES = [
   "shell",
@@ -27,6 +37,7 @@ export const TOOL_CATEGORIES = [
   "agent",
   "plan",
   "communication",
+  "mcp",
   "unknown",
 ] as const;
 export type ToolCategory = (typeof TOOL_CATEGORIES)[number];
@@ -483,6 +494,7 @@ export function expansionTargetForToolCall(toolName: string, detailType: string)
   if (isAskTool(toolName)) return "ask";
   if (toolName.trim().toLowerCase() === "speak") return "speak";
   if (isTodoTool(toolName)) return "todo";
+  if (isUpdateStepsTool(toolName)) return "todo";
   // 0.11.0:Paseo 内置浏览器工具独立目标（与 lookFor 同判据的名称侧）。
   if (/browser/i.test(toolName.trim().toLowerCase())) return "browser";
   if (piSubagentOperation(toolName)) return "sub_agent";
@@ -1346,6 +1358,107 @@ export function todoToolDetailModel(input: unknown, output: unknown): TodoToolDe
     // Completed tasks are only relevant when just checked off (the focus task).
     tasks: focus ? [focus] : summary.tasks.filter((task) => task.status !== "completed"),
   };
+}
+
+/** AGY (`update_steps`) step states; `completed` is Paseo's native word for the same thing. */
+export type AgyStepStatus = "pending" | "in_progress" | "done" | "skipped" | "failed";
+
+export interface AgyStep {
+  title: string;
+  status: AgyStepStatus;
+}
+
+export interface AgyStepsModel {
+  steps: AgyStep[];
+  done: number;
+  /** The step being worked on now, when the list has one. */
+  active?: AgyStep;
+}
+
+/** `update_steps` is AGY's own name, `update_plan` the native name the provider maps it to (both keep `steps`). */
+const UPDATE_STEPS_TOOLS: ReadonlySet<string> = new Set(["update_steps", "update_plan"]);
+
+/** Whether a tool name carries an agent task list as `steps`. */
+export function isUpdateStepsTool(toolName: string): boolean {
+  return UPDATE_STEPS_TOOLS.has(toolName.trim().toLowerCase().replace(/^(?:functions|tools)\./, ""));
+}
+
+function agyStepStatus(value: unknown): AgyStepStatus | undefined {
+  if (value === "completed") return "done";
+  return value === "pending" || value === "in_progress" || value === "done" || value === "skipped" || value === "failed"
+    ? value
+    : undefined;
+}
+
+/** The step array of a call: an array, or JSON text (history rows keep the arguments as sent). */
+function agyStepEntries(value: unknown): unknown[] {
+  if (typeof value === "string") {
+    const parsed = parseEmbeddedJson(value);
+    return Array.isArray(parsed) ? parsed : [];
+  }
+  return Array.isArray(value) ? value : [];
+}
+
+/** The step list of an AGY call: `steps`, or `plan` (the shape Paseo's native `update_plan` takes). */
+export function parseAgySteps(input: unknown): AgyStep[] {
+  const record = decodeToolInput(input);
+  if (!record) return [];
+  const entries = agyStepEntries(record.steps);
+  const list = entries.length > 0 ? entries : agyStepEntries(record.plan);
+  return list.flatMap((entry) => {
+    if (!isRecord(entry)) return [];
+    const title = stringField(entry, "title") ?? stringField(entry, "step") ?? stringField(entry, "content");
+    return title ? [{ title, status: agyStepStatus(entry.status) ?? "pending" }] : [];
+  });
+}
+
+/** The step list and its counts, as the plan row and its body draw them. */
+export function agyStepsModel(input: unknown): AgyStepsModel {
+  const steps = parseAgySteps(input);
+  const active = steps.find((step) => step.status === "in_progress");
+  return {
+    steps,
+    done: steps.filter((step) => step.status === "done").length,
+    ...(active ? { active } : {}),
+  };
+}
+
+/** Header summary: `2/4 · writing tests` — the counts, then the step in progress. */
+export function updateStepsSummary(input: unknown): string | undefined {
+  const model = agyStepsModel(input);
+  if (model.steps.length === 0) {
+    const record = decodeToolInput(input);
+    const list = record?.steps ?? record?.plan;
+    return (Array.isArray(list) && list.length === 0) || (typeof list === "string" && /^\s*\[\s*\]\s*$/.test(list)) ? "0/0" : undefined;
+  }
+  const counts = `${model.done}/${model.steps.length}`;
+  const active = model.active ? compactText(model.active.title, 80) : undefined;
+  return active ? `${counts} · ${active}` : counts;
+}
+
+/**
+ * The arguments of a call a provider did not map: AGY runs `update_steps` as an `execute` call, so the host falls back to
+ * a command row and the arguments only survive as JSON in its command (or output). Null when the row kept none.
+ */
+function agyStepsInputFromShell(detail: Extract<ToolCallDetail, { type: "shell" }>): Record<string, unknown> | null {
+  for (const text of [detail.command, detail.output]) {
+    if (typeof text !== "string" || text.length > MAX_EMBEDDED_JSON_CHARS) continue;
+    const parsed = parseEmbeddedJson(text);
+    if (!isRecord(parsed) || parseAgySteps(parsed).length === 0) continue;
+    return parsed;
+  }
+  return null;
+}
+
+/**
+ * The step arguments of an AGY call, whatever shape its row arrived in: the `unknown` arguments of a mapped call, or a
+ * `shell` row that kept them as JSON. Null when the call carries no list: keep the task label without inventing counts.
+ */
+export function updateStepsInput(detail: ToolCallDetail): Record<string, unknown> | null {
+  if (detail.type === "shell") return agyStepsInputFromShell(detail);
+  if (detail.type !== "unknown") return null;
+  const record = decodeToolInput(detail.input);
+  return record && parseAgySteps(record).length > 0 ? record : null;
 }
 
 /**
@@ -2629,6 +2742,36 @@ export function resolveCodeModePresentation(input: unknown, output: unknown): To
   };
 }
 
+/**
+ * AGY 的编排工具：宿主没有为它们定义 detail 类型（历史记录里是 `unknown`，`call_mcp_tool` 甚至被记成 `shell`
+ * `"MCP Tool …"`）。名称 + 参数就足够取名、取摘要，与 detail 类型无关。`sub_agent` 等转换后的类型不在这里。
+ */
+function agyToolPresentation(name: string, detail: ToolCallDetail): ToolCallPresentation | null {
+  const kind = agyToolKind(name);
+  if (kind === "subagent" && detail.type === "sub_agent") return { category: "agent", icon: "Bot", label: "Agent Task", summary: agySubagentSummary({ TypeName: detail.subAgentType, Role: detail.description, Prompt: detail.log }) };
+  if (detail.type === "plain_text") {
+    const first = agyFirstLine(detail.text);
+    if (kind === "send_message") return { category: "communication", icon: "Bot", label: "Send Message", summary: [detail.label?.match(/\(([^()]+)\)$/)?.[1], first].filter(Boolean).join(" · ") };
+    if (kind === "manage_task") return { category: "agent", icon: "Wrench", label: "Manage Task", summary: first };
+    if (kind === "schedule") return { category: "plan", icon: "Sparkles", label: "Schedule", summary: detail.text ? compactText(detail.text) : undefined };
+  }
+  if (detail.type !== "unknown") return null;
+  switch (kind) {
+    case "subagent":
+      return { category: "agent", icon: "Bot", label: "Agent Task", summary: agySubagentSummary(detail.input) };
+    case "manage_task":
+      return { category: "agent", icon: "Wrench", label: "Manage Task", summary: agyManageTaskSummary(detail.input) };
+    case "send_message":
+      return { category: "communication", icon: "Bot", label: "Send Message", summary: agySendMessageSummary(detail.input) };
+    case "schedule":
+      return { category: "plan", icon: "Sparkles", label: "Schedule", summary: agyScheduleSummary(detail.input) };
+    default:
+      break;
+  }
+  const mcp = agyMcpCall(name, detail);
+  return mcp ? { category: "mcp", icon: "Plug", label: "MCP", summary: agyMcpSummary(mcp) } : null;
+}
+
 export function resolveToolCallPresentation(
   item: Pick<ToolCallTimelineItem, "name" | "detail">,
 ): ToolCallPresentation {
@@ -2659,6 +2802,22 @@ export function resolveToolCallPresentation(
     const summary = first ? compactText(first) : undefined;
     return { category: "communication", icon: "MessageCircleQuestionMark", label: "Ask Question", ...(summary ? { summary } : {}) };
   }
+  // AGY 的 update_steps：映射过的是 unknown 行，没映射的是带着原始 JSON 的 shell 行；没带参数的 shell 行照旧当命令。
+  if (isUpdateStepsTool(item.name)) {
+    const stepsInput = updateStepsInput(detail);
+    if (stepsInput || /^(?:(?:functions|tools)\.)?update_steps$/i.test(item.name.trim())) {
+      return {
+        category: "plan",
+        icon: "ListChecks",
+        label: "Tasks",
+        summary: updateStepsSummary(stepsInput ?? (detail.type === "unknown" ? detail.input : undefined)),
+      };
+    }
+  }
+  if (detail.type === "plain_text" || detail.type === "sub_agent") {
+    const mapped = agyToolPresentation(item.name, detail);
+    if (mapped) return mapped;
+  }
   const filePath = detailFilePath(detail);
   const commonFileFields = filePath
     ? {
@@ -2669,13 +2828,24 @@ export function resolveToolCallPresentation(
     : {};
 
   switch (detail.type) {
-    case "shell":
+    case "shell": {
+      // AGY 的 `call_mcp_tool` 被宿主记成 shell（`command: "MCP Tool pi_list"`）：按 MCP 行展示，而不是一条命令。
+      const mcpCall = agyMcpCall(item.name, detail);
+      if (mcpCall) {
+        return {
+          category: "mcp",
+          icon: "Plug",
+          label: "MCP",
+          summary: agyMcpSummary(mcpCall),
+        };
+      }
       return {
         category: "shell",
         icon: "SquareTerminal",
         label: "Shell",
         summary: shellSummary(detail),
       };
+    }
     case "worktree_setup":
       return {
         category: "shell",
@@ -2841,6 +3011,8 @@ export function resolveToolCallPresentation(
           summary: paseoToolSummary(item.name, detail.input),
         };
       }
+      const agy = agyToolPresentation(item.name, detail);
+      if (agy) return agy;
       return {
         category: "unknown",
         icon: "Wrench",
@@ -2969,6 +3141,7 @@ export function resolveActivityPalette(
     search: mode === "vivid" ? colors.accent : colors.foregroundMuted,
     agent: mode === "vivid" ? colors.statusSuccess : colors.foregroundMuted,
     plan: colors.foregroundMuted,
+    mcp: colors.accent,
     communication: mode === "vivid" ? colors.accent : colors.foregroundMuted,
     unknown: colors.foregroundMuted,
   };
@@ -3326,6 +3499,7 @@ export function toolCallHasBody(
   detail: ToolCallDetail | undefined | null,
   headerSummary: string | undefined,
 ): boolean {
+  if (agyToolKind(name) === "subagent" && detail?.type === "sub_agent" && detail.log) return true;
   if (isSkillTool(name)) return false;
   if (!detail) return true;
   if (!hasMeaningfulToolCallDetail(detail)) return false;
@@ -3363,6 +3537,7 @@ export function toolCallHasBody(
         const model = todoToolDetailModel(detail.input, detail.output);
         return Boolean(model.resultText) || model.tasks.length > 0;
       }
+      if (isUpdateStepsTool(name)) return agyStepsModel(detail.input).steps.length > 0;
       if (isOmpWaitTool(name)) return (parseOmpWaitOutput(detail.output)?.jobs.length ?? 0) > 0;
       return true;
     default:

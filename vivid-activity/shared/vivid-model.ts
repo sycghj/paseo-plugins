@@ -59,6 +59,7 @@ export const VIVID_CATEGORY_HUES = {
   agent: looks.agent.hue,
   plan: looks.plan.hue,
   communication: looks.mcp.hue,
+  mcp: looks.mcp.hue,
   unknown: null,
 } as const satisfies Record<string, Hue | null>;
 
@@ -193,6 +194,7 @@ const LABELS: Record<string, string> = translatedTable({
   "Shell": "modelLabel.shell", "Search": "modelLabel.search", "Find": "modelLabel.find", "Fetch URL": "modelLabel.fetchUrl", "Agent Task": "modelLabel.agentTask", "Plan": "modelLabel.plan", "Thinking": "modelLabel.thinking",
   "Skill": "modelLabel.skill", "Tasks": "modelLabel.tasks", "Ask Question": "modelLabel.askQuestion", "Background Task": "modelLabel.backgroundTask", "Speak": "modelLabel.speak", "Worktree Setup": "modelLabel.worktreeSetup", "Tool": "modelLabel.tool",
   "Search Tools": "modelLabel.searchTools", "Code Mode": "modelLabel.codeMode",
+  "Manage Task": "modelLabel.manageTask", "Send Message": "modelLabel.sendMessage", "Schedule": "modelLabel.scheduleTask", "MCP": "modelLabel.mcp",
   "Supervisor Reply": "modelLabel.supervisorReply", "Supervisor Queue": "modelLabel.supervisorQueue", "Supervisor Requests": "modelLabel.supervisorRequests",
   "Supervisor Status": "modelLabel.supervisorStatus", "Subagent Supervisor": "modelLabel.subagentSupervisor",
   "Wait": "modelLabel.wait", "Wait for Background Work": "modelLabel.waitForBackgroundWork", "Wait Subscription": "modelLabel.waitSubscription", "Wait for All": "modelLabel.waitForAll",
@@ -234,6 +236,11 @@ type DetailLike = { type?: unknown; toolName?: unknown } | null | undefined;
 export function lookFor(name: string, detail: DetailLike, presentation: { category: string; label: string; icon: string }): LookKey {
   const leaf = name.trim().toLowerCase();
   const detailType = typeof detail?.type === "string" ? detail.type : "unknown";
+  // AGY 的 `call_mcp_tool` 被宿主记成 shell（`command: "MCP Tool …"`）：它仍是 MCP 调用，走 MCP 的粉色。
+  if (presentation.label === "Send Message") return "agent";
+  if (presentation.category === "mcp") return "mcp";
+  // A row drawn as a task list（AGY 的 update_steps，不管它的 provider 落到哪种 detail）按计划归类，不按 detail 类型。
+  if (presentation.label === "Tasks") return "plan";
   if (detailType === "shell" || detailType === "worktree_setup") return "shell";
   if (detailType === "read") return presentation.label === "List" ? "list" : "read";
   if (detailType === "edit") return presentation.label === "Add" ? "write" : "edit";
@@ -244,7 +251,6 @@ export function lookFor(name: string, detail: DetailLike, presentation: { catego
   if (detailType === "plan") return "plan";
   if (presentation.label === "Skill") return "skill";
   if (presentation.label === "Ask Question") return "ask";
-  if (presentation.label === "Tasks") return "plan";
   if (presentation.label.startsWith("Paseo ")) return "paseo";
   if (presentation.label === "Exa Web Search" || presentation.label === "Exa Web Fetch") return "web";
   // 0.11.0:浏览器工具独立类目——判据用名称本身（browser_* 及宿主标题化变体 "Browser X" 都命中），

@@ -1,8 +1,8 @@
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { open as openFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { IMAGE_HEADER_BYTES, MAX_READ_IMAGE_BYTES } from "../shared/read-image.js";
@@ -118,7 +118,7 @@ function trackedIo(options: { grow?: number; swap?: string; noProc?: boolean } =
 describe("resolveAbsolutePath", () => {
   it("keeps absolute paths and resolves relative paths against the agent cwd", () => {
     expect(resolveAbsolutePath("/tmp/a.png", null)).toBe("/tmp/a.png");
-    expect(resolveAbsolutePath("shot.png", "/work/dir")).toBe(join("/work/dir", "shot.png"));
+    expect(resolveAbsolutePath("shot.png", "/work/dir")).toBe(resolve("/work/dir", "shot.png"));
   });
 
   it("returns null for blank paths and relative paths without a cwd", () => {
@@ -149,25 +149,25 @@ describe("imageRoots", () => {
       symlinkSync(cwd, link);
       const roots = await imageRoots(link, [temp, join(root, "missing"), "relative/dir"], []);
       expect(roots.lexical).toEqual([link, temp, join(root, "missing")]);
-      expect(roots.real).toEqual([cwd, temp].map((dir) => execFileSync("realpath", [dir]).toString().trim()));
+      expect(roots.real).toEqual([cwd, temp].map((dir) => realpathSync(dir)));
     });
   });
 });
 
 describe("defaultTempRoots", () => {
   it("is os.tmpdir() alone; macOS adds /tmp, where agents and browser tools put screenshots (0.4.1)", () => {
-    expect(defaultTempRoots("linux", "/tmp", "/home/user")).toEqual(["/tmp"]);
-    expect(defaultTempRoots("linux", "/var/tmp/user-1000", "/home/user")).toEqual(["/var/tmp/user-1000"]);
-    expect(defaultTempRoots("darwin", "/var/folders/ab/cd/T", "/Users/user")).toEqual(["/var/folders/ab/cd/T", "/tmp"]);
-    expect(defaultTempRoots("darwin", "/tmp/", "/Users/user")).toEqual(["/tmp"]);
+    expect(defaultTempRoots("linux", "/tmp", "/home/user")).toEqual([resolve("/tmp")]);
+    expect(defaultTempRoots("linux", "/var/tmp/user-1000", "/home/user")).toEqual([resolve("/var/tmp/user-1000")]);
+    expect(defaultTempRoots("darwin", "/var/folders/ab/cd/T", "/Users/user")).toEqual([resolve("/var/folders/ab/cd/T"), resolve("/tmp")]);
+    expect(defaultTempRoots("darwin", "/tmp/", "/Users/user")).toEqual([resolve("/tmp")]);
   });
 
   it("ignores a TMPDIR that is / or holds the home directory, which would open that whole tree (0.4.1)", () => {
     expect(defaultTempRoots("linux", "/", "/home/user")).toEqual([]);
     expect(defaultTempRoots("linux", "/home", "/home/user")).toEqual([]);
     expect(defaultTempRoots("linux", "/home/user", "/home/user")).toEqual([]);
-    expect(defaultTempRoots("darwin", "/Users/user", "/Users/user")).toEqual(["/tmp"]);
-    expect(defaultTempRoots("linux", "/home/user/.cache/tmp", "/home/user")).toEqual(["/home/user/.cache/tmp"]);
+    expect(defaultTempRoots("darwin", "/Users/user", "/Users/user")).toEqual([resolve("/tmp")]);
+    expect(defaultTempRoots("linux", "/home/user/.cache/tmp", "/home/user")).toEqual([resolve("/home/user/.cache/tmp")]);
     expect(defaultTempRoots("linux", "relative/tmp", "/home/user")).toEqual([]);
   });
 });
@@ -187,22 +187,22 @@ describe("defaultWorktreeRoots", () => {
   };
 
   it("uses $PASEO_HOME/worktrees, or ~/.paseo/worktrees, and ignores a root that holds the home directory", () => withoutPaseoHome(() => {
-    expect(defaultWorktreeRoots("/home/user", undefined)).toEqual(["/home/user/.paseo/worktrees"]);
-    expect(defaultWorktreeRoots("/home/user", "")).toEqual(["/home/user/.paseo/worktrees"]);
-    expect(defaultWorktreeRoots("/home/user", "/var/paseo")).toEqual(["/var/paseo/worktrees"]);
-    expect(defaultWorktreeRoots("/home/user", "relative/paseo")).toEqual(["/home/user/.paseo/worktrees"]);
-    expect(defaultWorktreeRoots("/home/user", "/")).toEqual(["/worktrees"]);
+    expect(defaultWorktreeRoots("/home/user", undefined)).toEqual([resolve("/home/user/.paseo/worktrees")]);
+    expect(defaultWorktreeRoots("/home/user", "")).toEqual([resolve("/home/user/.paseo/worktrees")]);
+    expect(defaultWorktreeRoots("/home/user", "/var/paseo")).toEqual([resolve("/var/paseo/worktrees")]);
+    expect(defaultWorktreeRoots("/home/user", "relative/paseo")).toEqual([resolve("/home/user/.paseo/worktrees")]);
+    expect(defaultWorktreeRoots("/home/user", "/")).toEqual([resolve("/worktrees")]);
     expect(defaultWorktreeRoots("/srv/paseo/worktrees/box", "/srv/paseo")).toEqual([]);
     expect(defaultWorktreeRoots("/srv/paseo/worktrees", "/srv/paseo")).toEqual([]);
     expect(defaultWorktreeRoots("/srv/paseo/worktrees/box", "/srv/paseo/other/..")).toEqual([]);
   }));
 
   it("expands a leading ~ and trims PASEO_HOME, as the Paseo daemon and the daemon config read do", () => withoutPaseoHome(() => {
-    expect(defaultWorktreeRoots("/home/user", "~/paseo-dev")).toEqual(["/home/user/paseo-dev/worktrees"]);
-    expect(defaultWorktreeRoots("/home/user", "~")).toEqual(["/home/user/worktrees"]);
-    expect(defaultWorktreeRoots("/home/user", " /var/paseo ")).toEqual(["/var/paseo/worktrees"]);
+    expect(defaultWorktreeRoots("/home/user", "~/paseo-dev")).toEqual([resolve("/home/user/paseo-dev/worktrees")]);
+    expect(defaultWorktreeRoots("/home/user", "~")).toEqual([resolve("/home/user/worktrees")]);
+    expect(defaultWorktreeRoots("/home/user", " /var/paseo ")).toEqual([resolve("/var/paseo/worktrees")]);
     for (const value of [undefined, "", "/var/paseo", "~", "~/paseo-dev", "relative/paseo", " /var/paseo/ "]) {
-      expect(defaultWorktreeRoots("/home/user", value)).toEqual([join(daemonHome({ PASEO_HOME: value }, "/home/user"), "worktrees")]);
+      expect(defaultWorktreeRoots("/home/user", value)).toEqual([resolve(daemonHome({ PASEO_HOME: value }, "/home/user"), "worktrees")]);
     }
   }));
 });

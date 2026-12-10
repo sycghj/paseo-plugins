@@ -11,7 +11,7 @@ import { Component, useCallback, useLayoutEffect, useMemo, useRef, useState, use
 import { Pressable, Text, View } from "react-native";
 import type { z } from "zod";
 import { parsePiSubagentCall, piSubagentOperation } from "../shared/pi-subagents";
-import { compactText, estimateReasoningTokens, expansionTargetForToolCall, formatReasoningMeta, hasMeaningfulToolCallDetail, isAskTool, isTodoTool, MAX_VISIBLE_SUBAGENT_ACTIONS, parseSubAgentActionLog, relativeToRoot, resolveActivityPalette, resolveSubAgentActionPresentation, splitFileDisplay, splitReasoningSteps, stripAnsi, stripLeadingCwdCd, toolCallHasBody, truncateDirFront, type ActivityPalette, type ActivityThemeColors } from "../shared/presentation";
+import { compactText, estimateReasoningTokens, expansionTargetForToolCall, formatReasoningMeta, hasMeaningfulToolCallDetail, isAskTool, isTodoTool, isUpdateStepsTool, MAX_VISIBLE_SUBAGENT_ACTIONS, parseSubAgentActionLog, relativeToRoot, resolveActivityPalette, resolveSubAgentActionPresentation, splitFileDisplay, splitReasoningSteps, stripAnsi, stripLeadingCwdCd, toolCallHasBody, truncateDirFront, type ActivityPalette, type ActivityThemeColors } from "../shared/presentation";
 import { noticeSections } from "../shared/notice";
 import type { ExpansionMode, ExpansionTarget, PaletteMode, Strength } from "../shared/settings";
 import { activitySettings, DEFAULT_EXPANSION, DEFAULT_PALETTE_MODE, DEFAULT_STRENGTH, STRENGTH_OPACITY } from "../shared/settings";
@@ -614,7 +614,8 @@ export function ColorfulToolCall({
   const detail = asToolCallDetail(item.data.detail);
   // 0.11.0:「跟随最新输出」矩阵：展开明细区流式更新时回底（域按明细类型映射；思考行走 thoughtTail*，折叠明细无内滚容器不在矩阵内）。
   const browserTool = /browser/i.test(item.data.name);
-  const followArea = browserTool ? "browser" : detail?.type === "shell" ? "shell" : isTodoTool(item.data.name) ? "todo" : "logs";
+  const isTaskUpdate = isTodoTool(item.data.name) || isUpdateStepsTool(item.data.name);
+  const followArea = isTaskUpdate ? "todo" : browserTool ? "browser" : detail?.type === "shell" && item.data.presentation.category !== "mcp" ? "shell" : "logs";
   const followScope = useFollowOutput(followArea);
   // 只在运行中跟随：已完成的行展开时停在顶部，输出块显示头部预览（与 0.10.0 相同）。
   const follow = followScope && isRunning;
@@ -624,7 +625,6 @@ export function ColorfulToolCall({
   // （对象身份不变），长度签名才能随内容增长变化，让跟随 effect 逐 tick 重跑。
   const detailContentKey = JSON.stringify(item.data.detail ?? {}).length;
   const { onScroll: onDetailScroll, onContentSizeChange: onDetailContentSizeChange } = useFollowBottom(detailScrollRef, detailNearBottom, detailContentKey, follow);
-  const isTaskUpdate = isTodoTool(item.data.name);
   const itemTimestamp = timestamp.getTime();
   const latestTaskUpdateTimestamp = useLatestTaskUpdateTimestamp(agentId, timestamp, isTaskUpdate);
   const isLatestTaskCard = isLatestTaskUpdate(itemTimestamp, latestTaskUpdateTimestamp);

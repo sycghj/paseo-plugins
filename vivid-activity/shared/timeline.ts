@@ -39,6 +39,7 @@ export const toolCallPresentationSchema = z.object({
     "agent",
     "plan",
     "communication",
+    "mcp",
     "unknown",
   ]),
   icon: z.string(),

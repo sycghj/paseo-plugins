@@ -106,7 +106,7 @@ beforeAll(async () => {
     `import ${JSON.stringify(path.join(here, "../tests/i18n-setup.ts"))};`,
     // 0.6.0-local.5: the reasoning body lives in the lazy details chunk, the styles stay with the resident rows.
     `export { useActivityStyles } from ${JSON.stringify(path.join(here, "activity.tsx"))};`,
-    `export { ReasoningMarkdown } from ${JSON.stringify(path.join(here, "activity-details.tsx"))};`,
+    `export { DetailBody, ReasoningMarkdown } from ${JSON.stringify(path.join(here, "activity-details.tsx"))};`,
     `export { ReasoningText } from ${JSON.stringify(path.join(here, "activity-details.tsx"))};`,
     `export { VividHeader, resolveVividPalette, useVividText } from ${JSON.stringify(path.join(here, "vivid.tsx"))};`,
     `export { PiSubagentLifecycleSummary } from ${JSON.stringify(path.join(here, "pi-subagent-summary.tsx"))};`,
@@ -156,6 +156,67 @@ beforeAll(async () => {
 
 afterAll(() => {
   if (dir) rmSync(dir, { recursive: true, force: true });
+});
+
+describe("AGY expanded history rows", () => {
+  const draw = (name: string, detail: Record<string, unknown>) => {
+    const palette = ui.resolveVividPalette(theme);
+    const styles = ui.useActivityStyles(theme, palette, ui.densityMetrics("compact", true, true));
+    const data = ui.createToolCallData({ type: "tool_call", status: "completed", callId: "agy-test", name, detail });
+    const nodes = render({ type: ui.DetailBody, props: { data, agentId: "agy-local", theme, palette, styles } });
+    return { text: nodes.map(textOf).join(""), icons: nodes.flatMap(nodesOf).filter(n => n.type === "Icon").map(n => n.props.name) };
+  };
+  it("draws five distinct checklist states, not serialized step objects", () => {
+    const status = ["done", "in_progress", "pending", "skipped", "failed"];
+    const steps = status.map((s, i) => ({ title: "Task-" + i, status: s }));
+    const { text, icons } = draw("update_steps", { type: "unknown", input: { steps: JSON.stringify(steps) } });
+    expect(text).toContain("Task-0Task-1Task-2Task-3Task-4");
+    expect(text).not.toContain('"status"');
+    expect(new Set(icons).size).toBeGreaterThanOrEqual(5);
+  });
+  it("shows the role, type, child ID and brief without dumping the subagent input", () => {
+    const id = "4722bb61-c418-40d4-bfaf-9022117758fb";
+    const { text } = draw("invoke_subagent", { type: "unknown", input: { TypeName: "reviewer", Role: "Check release", Prompt: "# Brief\nVerify outputs." }, output: JSON.stringify({ conversationId: id }) });
+    for (const field of ["reviewer", "Check release", "Verify outputs.", id]) expect(text).toContain(field);
+    expect(text).not.toContain('"TypeName"');
+    expect(text).not.toContain("# Brief");
+  });
+  it("draws a message as recipient and body, not as serialized arguments", () => {
+    const { text } = draw("send_message", { type: "unknown", input: { Recipient: "aa64709a-42ef-461a-832e-1e52deacfba9", Message: "Please check module 2907.\nSecond line." }, output: null });
+    expect(text).toContain("aa64709a-42ef-461a-832e-1e52deacfba9");
+    expect(text).toContain("Please check module 2907.");
+    expect(text).not.toContain('"Recipient"');
+  });
+  it("draws a background task with its action and result", () => {
+    const { text } = draw("manage_task", { type: "unknown", input: { Action: "kill", TaskId: "0b4e247e-530d-428f-97a9-094636f82698/task-6227" }, output: "task is not running (status: DONE)" });
+    expect(text).toContain("task-6227");
+    expect(text).toContain("task is not running");
+  });
+  it("draws a schedule with cron, duration and prompt", () => {
+    const { text } = draw("schedule", { type: "unknown", input: { CronExpression: "0 10,15,20,22 * * *", DurationSeconds: 600, MaxIterations: 12, IsDaemon: true, Prompt: "Inspect the VPS.\nReport the loss rate." }, output: null });
+    expect(text).toContain("0 10,15,20,22 * * *");
+    expect(text).toContain("Report the loss rate.");
+    expect(text).not.toContain('"CronExpression"');
+  });
+  it("draws a history MCP call (stored as a shell command) as an MCP card", () => {
+    const { text } = draw("call_mcp_tool", { type: "shell", command: "MCP Tool pi_list", output: "[]" });
+    expect(text).toContain("pi_list");
+    expect(text).toContain("[]");
+    expect(text).not.toContain("MCP Tool pi_list");
+  });
+  it("draws the raw ACP MCP call (ServerName / ToolName / Arguments) with its arguments", () => {
+    const { text } = draw("call_mcp_tool", { type: "unknown", input: { ServerName: "paseo", ToolName: "get_agent_status", Arguments: { agentId: "a1" } }, output: null });
+    expect(text).toContain("paseo");
+    expect(text).toContain("get_agent_status");
+    expect(text).toContain("a1");
+    expect(text).not.toContain('"ToolName"');
+  });
+  it("draws the provider-mapped MCP call (name server.tool) with its arguments", () => {
+    const { text } = draw("pi.list_agents", { type: "unknown", input: { limit: 5 }, output: "[\"a1\"]" });
+    expect(text).toContain("list_agents");
+    expect(text).toContain("limit");
+    expect(text).not.toContain('"ServerName"');
+  });
 });
 
 describe("rows on the phone apps: long text shrinks instead of running off the row (opus-F49)", () => {

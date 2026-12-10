@@ -12,8 +12,9 @@ import { githubToolKind } from "../shared/github";
 import { parseInlineMarkdown, parseReasoningMarkdown, type ReasoningMarkdownBlock } from "../shared/markdown";
 import { isOmpFindTool } from "../shared/omp-find";
 import { parsePiSubagentCall, piSubagentOperation } from "../shared/pi-subagents";
-import { askContent, compactText, diffLinesForDetail, editDiffContentSize, effectiveUnifiedDiff, extractCodeInput, fileIconForPath, formatUnknownValue, hasMeaningfulUnknownValue, isAskTool, isBgWaitTool, isOmpWaitTool, isOpencodeSubagentTool, isSkillTool, isSubagentSupervisorTool, isTodoTool, MAX_DIFF_CHARS, notInHeader, outputView, parseOpencodeSearchContent, parsePiLsOutput, paseoToolLeafName, PREVIEW_LINES, previewText, readErrorMessage, relativeToRoot, resolveSearchCounts, skillNameForDetail, splitReasoningSteps, splitStepTitle, stripAnsi, subAgentLogFullyShown, tailLinesOf, type ActivityPalette, type AskContent, type DiffLine } from "../shared/presentation";
+import { askContent, compactText, diffLinesForDetail, editDiffContentSize, effectiveUnifiedDiff, extractCodeInput, fileIconForPath, formatUnknownValue, hasMeaningfulUnknownValue, isAskTool, isBgWaitTool, isOmpWaitTool, isOpencodeSubagentTool, isSkillTool, isSubagentSupervisorTool, isTodoTool, isUpdateStepsTool, updateStepsInput, MAX_DIFF_CHARS, notInHeader, outputView, parseOpencodeSearchContent, parsePiLsOutput, paseoToolLeafName, PREVIEW_LINES, previewText, readErrorMessage, relativeToRoot, resolveSearchCounts, skillNameForDetail, splitReasoningSteps, splitStepTitle, stripAnsi, subAgentLogFullyShown, tailLinesOf, type ActivityPalette, type AskContent, type DiffLine } from "../shared/presentation";
 import { readImageRpc, shouldAttemptImageLoad } from "../shared/read-image";
+import { agyMcpCall, agyToolKind } from "../shared/agy";
 import { noticeSections, type NoticeState } from "../shared/notice";
 import { PI_NOTICE_BODY_CHARS, type PiNoticeData, type ReasoningItemData, type ToolCallItemData } from "../shared/timeline";
 import { formatDuration } from "../shared/timing";
@@ -30,7 +31,8 @@ import { OmpWaitToolDetail } from "./omp-wait";
 import { OpencodeSubagentToolDetail } from "./opencode-subagent";
 import { ExaToolDetail, PaseoToolDetail } from "./paseo";
 import { BgWaitToolDetail, PiSubagentToolDetail, SupervisorToolDetail } from "./pi-subagents";
-import { TodoToolDetail } from "./todo";
+import { TodoToolDetail, AgyStepsDetail } from "./todo";
+import { AgyMcpCallDetail, AgyToolDetail } from "./agy";
 import { BrandChip, zh } from "./vivid";
 import { cmonoTextEscape, cmonoViewEscape, cuiViewEscape } from "./web";
 import { activitySettings } from "../shared/settings";
@@ -805,6 +807,12 @@ export function DetailBody({
   }
   if (data.pi) return <PiNoticeDetail pi={data.pi} theme={theme} palette={palette} styles={styles} />;
   if (!detail) return <Text style={styles.empty}>{t("ui.noToolDetails")}</Text>;
+  if (agyToolKind(data.name) === "subagent" && detail.type === "sub_agent") {
+    return <AgyToolDetail kind="subagent" input={{ TypeName: detail.subAgentType, Role: detail.description, Prompt: detail.log }} output={detail.childSessionId ? { conversationId: detail.childSessionId } : null} theme={theme} palette={palette} styles={styles} />;
+  }
+  if (agyToolKind(data.name) === "send_message" && detail.type === "plain_text") {
+    return <AgyToolDetail kind="send_message" input={{ Message: detail.text, Recipient: detail.label?.match(/\(([^()]+)\)$/)?.[1] }} output={null} theme={theme} palette={palette} styles={styles} />;
+  }
   if (isAskTool(data.name) && (detail.type === "unknown" || detail.type === "plain_text")) {
     const content = askContent(detail);
     if (content.questions.length > 0 || content.answers.length > 0) return <AskDetail content={content} palette={palette} styles={styles} />;
@@ -822,6 +830,16 @@ export function DetailBody({
 
   switch (detail.type) {
     case "shell": {
+      // AGY 的 update_steps 没有映射时落到 shell 行：命令行里带着原参数就画步骤清单，没带就照旧当命令看。
+      const agySteps = isUpdateStepsTool(data.name) ? updateStepsInput(detail) : null;
+      if (agySteps) {
+        return <AgyStepsDetail input={agySteps} theme={theme} palette={palette} styles={styles} />;
+      }
+      // AGY 的 call_mcp_tool 被宿主记成 shell（`command: "MCP Tool …"`）：画出 MCP 调用，而不是一个命令行。
+      const agyMcp = agyMcpCall(data.name, detail);
+      if (agyMcp) {
+        return <AgyMcpCallDetail call={agyMcp} output={detail.output} theme={theme} palette={palette} styles={styles} />;
+      }
       const shell = detail as typeof detail & { truncated?: boolean; fullOutputPath?: string };
       return (
         <>
@@ -1074,7 +1092,7 @@ export function DetailBody({
           />
         );
       }
-      if (isTodoTool(data.name)) {
+      if (isTodoTool(data.name) || isUpdateStepsTool(data.name)) {
         return (
           <TodoToolDetail
             toolName={data.name}
@@ -1120,6 +1138,15 @@ export function DetailBody({
             styles={styles}
           />
         );
+      }
+      const agyKind = agyToolKind(data.name);
+      if (agyKind && agyKind !== "mcp_call") {
+        return <AgyToolDetail kind={agyKind} input={detail.input} output={detail.output} summary={data.presentation.summary}
+          theme={theme} palette={palette} styles={styles} />;
+      }
+      const agyMcp = agyMcpCall(data.name, detail);
+      if (agyMcp) {
+        return <AgyMcpCallDetail call={agyMcp} output={detail.output} theme={theme} palette={palette} styles={styles} />;
       }
       const codeInput = extractCodeInput(data.name, detail.input);
       if (codeInput) {

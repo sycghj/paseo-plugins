@@ -112,7 +112,7 @@ describe("vivid palette categories (0.5.0)", () => {
   it("tints each category with the hue of its icon: sub-agents magenta, not green", () => {
     expect(VIVID_CATEGORY_HUES).toEqual({
       reasoning: looks.think.hue, shell: looks.shell.hue, file: looks.read.hue, search: looks.search.hue,
-      agent: looks.agent.hue, plan: looks.plan.hue, communication: looks.mcp.hue, unknown: null,
+      agent: looks.agent.hue, plan: looks.plan.hue, communication: looks.mcp.hue, mcp: looks.mcp.hue, unknown: null,
     });
     expect(VIVID_CATEGORY_HUES.agent).toBe("fuchsia");
   });
